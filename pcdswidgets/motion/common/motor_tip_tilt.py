@@ -10,14 +10,16 @@ ever need to diverge.
 """
 
 import logging
+from functools import partial
 
-from pydm.widgets import PyDMPushButton, PyDMRelatedDisplayButton, PyDMShellCommand
+from pydm.widgets import PyDMPushButton, PyDMShellCommand
 from pydm.widgets.channel import PyDMChannel
 from qtpy.QtCore import Signal
 from qtpy.QtWidgets import QCheckBox, QWidget
 
 from pcdswidgets.builder.designer_options import DesignerOptions
 from pcdswidgets.builder.icon_options import IconOptions
+from pcdswidgets.common.tools.expert_screen_launcher import ExpertScreenLauncher
 from pcdswidgets.motion.common.motor_style import MotorStyle
 from pcdswidgets.motion.common.svg_multi_state_led import SvgMultiStateLED
 
@@ -37,8 +39,8 @@ class MotorTipTiltMixin:
     horizontal_status_led: SvgMultiStateLED
     vertical_expert_screen_motor: PyDMShellCommand
     horizontal_expert_screen_motor: PyDMShellCommand
-    vertical_expert_screen_smaract: PyDMRelatedDisplayButton
-    horizontal_expert_screen_smaract: PyDMRelatedDisplayButton
+    vertical_expert_screen_smaract: ExpertScreenLauncher
+    horizontal_expert_screen_smaract: ExpertScreenLauncher
 
     designer_options = DesignerOptions(
         group="ECS Motion Common",
@@ -61,8 +63,8 @@ class MotorTipTiltMixin:
         self.stop.clicked.connect(self._stop_all)
         self._last_position: dict[str, float | None] = {"vertical": None, "horizontal": None}
         self._direction_channels = {
-            "vertical": PyDMChannel(value_slot=lambda v: self._on_position_changed("vertical", v)),
-            "horizontal": PyDMChannel(value_slot=lambda v: self._on_position_changed("horizontal", v)),
+            "vertical": PyDMChannel(value_slot=partial(self._on_position_changed, "vertical")),
+            "horizontal": PyDMChannel(value_slot=partial(self._on_position_changed, "horizontal")),
         }
         self._apply_expert_screen_visibility()
         self._refresh_axis("vertical")
