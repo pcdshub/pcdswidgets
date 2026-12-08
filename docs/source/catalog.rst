@@ -204,6 +204,26 @@ Tools: pcdswidgets/common/tools
        | all the same properties and methods.
      - .. image:: /_static/catalog/expert_screen_launcher.png
 
+Beam Diagnostics: pcdswidgets/common/beam_diagnostics
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. list-table::
+
+   * - Widget
+     - Function
+     - Example
+   * - :any:`IpmFull`
+     - | Full intensity-position-monitor (IPM) panel: target state mover
+       | alongside live Wave8 diode Sum / X Pos / Y Pos readouts, with a
+       | button to open the target state-positioner expert screen and Wave8 Configuration screen.
+     - .. image:: /_static/catalog/ipm_full.png
+   * - ``IPM_target_expert``
+     - | Expert screen for the IPM target state positioner (opened from the
+       | IpmFull cog, or via ``pcdswidgets-show IPM_target_expert``):
+       | state control, status/error readouts with a Clear Error button,
+       | and the configured target positions with editable setpoints.
+     - .. image:: /_static/catalog/ipm_target_expert.png
+
 **Imaging**
 -----------
 
