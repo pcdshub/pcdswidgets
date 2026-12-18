@@ -13,3 +13,4 @@ Widgets in these categories are sorted under "Common" in the designer widget box
     ethercat/ethercat.rst
     toolbar/toolbar.rst
     tools/tools.rst
+    beam_diagnostics/beam_diagnostics.rst
