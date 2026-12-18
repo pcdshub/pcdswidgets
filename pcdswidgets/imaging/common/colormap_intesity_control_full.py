@@ -3,6 +3,7 @@
 # This file can be safely edited to change the runtime behavior of the widget.
 
 import json
+import logging
 
 import numpy as np
 from pydm.widgets import PyDMImageView
@@ -14,6 +15,8 @@ from qtpy import QtCore, QtWidgets
 from pcdswidgets.builder.designer_options import DesignerOptions
 from pcdswidgets.generated.imaging.common.colormap_intesity_control_full_base import ColormapIntesityControlFullBase
 from pcdswidgets.icons.glyphs import CAM_COG
+
+logger = logging.getLogger(__name__)
 
 _COLORMAP_ORDER = [
     PyDMColorMap.Inferno,
@@ -31,7 +34,7 @@ class ColormapIntesityControlFull(ColormapIntesityControlFullBase):
     normalize_check: QtWidgets.QCheckBox
     histogram_container: QtWidgets.QWidget
 
-    # Emitted once per user drag of the histogram that sets manual color-map levels
+    # Emitted when the user changes saved state: a level drag, a gradient edit, or a reset
     state_changed = QtCore.Signal()
 
     designer_options = DesignerOptions(
@@ -47,6 +50,11 @@ class ColormapIntesityControlFull(ColormapIntesityControlFullBase):
         self._image_stream_paused = False
         self._graph_press_active = False
         self._user_level_drag = False
+        # User edits to colormap gradients, keyed by colormap name.
+        # Values are pyqtgraph GradientEditorItem.saveState() dicts.
+        self._gradient_edits: dict[str, dict] = {}
+        # True while the gradient is changed programmatically, so it isn't mistaken for a user edit.
+        self._applying_gradient = False
 
         for cmap_enum in _COLORMAP_ORDER:
             self.colormap_combo.addItem(cmap_names[cmap_enum], cmap_enum)
@@ -60,6 +68,11 @@ class ColormapIntesityControlFull(ColormapIntesityControlFullBase):
         )
         self._histogram.setFocusPolicy(QtCore.Qt.StrongFocus)
         layout.addWidget(self._histogram)
+        gradient = self._histogram.item.gradient
+        gradient.sigGradientChangeFinished.connect(self._on_gradient_edited)
+        # right-click on the gradient bar: let the user undo their color edits
+        gradient.menu.addSeparator()
+        gradient.menu.addAction("Reset colormap colors", self.reset_gradient)
 
         # link callbacks for ui
         self.colormap_combo.currentIndexChanged.connect(self._on_colormap_changed)
@@ -139,11 +152,46 @@ class ColormapIntesityControlFull(ColormapIntesityControlFullBase):
         self._user_level_drag = False
 
     def _sync_histogram_gradient(self, cmap_enum) -> None:
-        """Set the histogram gradient to match the given colormap."""
-        cm_colors = cmaps[cmap_enum]
-        pos = np.linspace(0.0, 1.0, num=len(cm_colors))
-        colormap = ColorMap(pos, cm_colors)
-        self._histogram.item.gradient.setColorMap(colormap)
+        """Set the histogram gradient to the given colormap, including any saved user edits."""
+        gradient = self._histogram.item.gradient
+        self._applying_gradient = True
+        try:
+            edited_state = self._gradient_edits.get(cmap_names.get(cmap_enum))
+            if edited_state is not None:
+                gradient.restoreState(edited_state)
+            else:
+                cm_colors = cmaps[cmap_enum]
+                pos = np.linspace(0.0, 1.0, num=len(cm_colors))
+                gradient.setColorMap(ColorMap(pos, cm_colors))
+        finally:
+            self._applying_gradient = False
+
+    def _push_gradient_to_views(self) -> None:
+        """Apply the histogram's current gradient to every linked image view."""
+        colormap = self._histogram.item.gradient.colorMap()
+        for image_view in self._linked_image_views():
+            image_view.setColorMap(colormap)
+
+    def _current_colormap_name(self) -> str | None:
+        return cmap_names.get(self.colormap_combo.currentData())
+
+    def _on_gradient_edited(self, gradient) -> None:
+        """Record a user edit of the gradient (tick moved, recolored, added or removed) and apply it."""
+        if self._applying_gradient:
+            return
+        name = self._current_colormap_name()
+        if name is None:
+            return
+        self._gradient_edits[name] = gradient.saveState()
+        self._push_gradient_to_views()
+        self.state_changed.emit()
+
+    def reset_gradient(self) -> None:
+        """Discard user edits to the current colormap and restore its stock colors."""
+        name = self._current_colormap_name()
+        if self._gradient_edits.pop(name, None) is not None:
+            self._on_colormap_changed(self.colormap_combo.currentIndex())
+            self.state_changed.emit()
 
     def _linked_image_views(self):
         """The primary image view plus the secondary one, if linked."""
@@ -158,6 +206,9 @@ class ColormapIntesityControlFull(ColormapIntesityControlFullBase):
         for image_view in self._linked_image_views():
             image_view._setColorMap(cmap_enum)
         self._sync_histogram_gradient(cmap_enum)
+        if cmap_names.get(cmap_enum) in self._gradient_edits:
+            # _setColorMap applied the stock colors; override them with the edited gradient
+            self._push_gradient_to_views()
 
     def _on_normalize_toggled(self, checked: bool) -> None:
         if self._image_view is None:
@@ -193,6 +244,27 @@ class ColormapIntesityControlFull(ColormapIntesityControlFullBase):
         for image_view in self._linked_image_views():
             image_view.setColorMapLimits(mn, mx)
 
+    def get_colormap_name(self) -> str:
+        """Return the selected colormap's name, for persistence."""
+        return self._current_colormap_name() or ""
+
+    def set_colormap_name(self, name: str) -> None:
+        """Select a colormap by its saved name; unknown names keep the current selection."""
+        for i in range(self.colormap_combo.count()):
+            if cmap_names.get(self.colormap_combo.itemData(i)) == name:
+                self.colormap_combo.setCurrentIndex(i)
+                return
+        logger.warning(f"Saved colormap {name!r} is not available; keeping current colormap.")
+
+    def get_gradient_edits(self) -> dict[str, dict]:
+        """Return user gradient edits keyed by colormap name, for persistence."""
+        return self._gradient_edits
+
+    def set_gradient_edits(self, edits: dict[str, dict]) -> None:
+        """Apply previously saved gradient edits and refresh the current colormap."""
+        self._gradient_edits = edits
+        self._on_colormap_changed(self.colormap_combo.currentIndex())
+
     def get_view_saver_properties(self) -> dict:
         """Resolved ViewSaver getter/setter pairs for this widget's saved state.
 
@@ -200,9 +272,9 @@ class ColormapIntesityControlFull(ColormapIntesityControlFullBase):
         setter accepts and applies raw stored value
         """
         return {
-            "colormap_index": (
-                lambda: str(self.colormap_combo.currentIndex()),
-                lambda raw: self.colormap_combo.setCurrentIndex(int(raw)),
+            "colormap": (
+                self.get_colormap_name,
+                self.set_colormap_name,
             ),
             "normalize": (
                 lambda: json.dumps(self.normalize_check.isChecked()),
@@ -211,5 +283,9 @@ class ColormapIntesityControlFull(ColormapIntesityControlFullBase):
             "levels": (
                 lambda: json.dumps(self.get_levels()),
                 lambda raw: self.set_levels(*json.loads(raw)),
+            ),
+            "gradient_edits": (
+                lambda: json.dumps(self.get_gradient_edits(), sort_keys=True),
+                lambda raw: self.set_gradient_edits(json.loads(raw)),
             ),
         }
